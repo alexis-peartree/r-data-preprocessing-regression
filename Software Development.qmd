@@ -1,0 +1,118 @@
+---
+title: "Software Development Time | Data Preprocessing & Regression"
+subtitle: "Categorical encoding, transformations, diagnostics, and standardized coefficients"
+author: "Alexis Peartree"
+date: "2026-01-23"
+format:
+  html:
+    toc: true
+    code-fold: false
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+## Executive overview
+
+How do task priority, modification scope, and developer team size relate to the time needed to complete software changes? This portfolio analysis uses 1,237 software-modification records to explore those relationships with linear regression and common preprocessing methods. Findings are descriptive and associational, not causal or validated forecasts.
+
+## Data preparation
+
+Each row in `SoftwareData.csv` represents a software modification request. The response is `dev.days`; the predictors are `priority`, `num.modifs`, `num.modules`, and `team.size`. The analysis requires positive values for logarithmic transformations.
+
+```{r}
+swd <- read.csv('SoftwareData.csv', stringsAsFactors = TRUE)
+vars <- c('dev.days', 'priority', 'num.modifs', 'num.modules', 'team.size')
+stopifnot(all(vars %in% names(swd)))
+swd <- swd[complete.cases(swd[, vars]), ]
+for (field in c('dev.days', 'num.modifs', 'num.modules', 'team.size')) {
+  stopifnot(all(is.finite(swd[[field]])), all(swd[[field]] > 0))
+}
+swd$priority <- factor(swd$priority)
+stopifnot(all(c('High','Low','Medium','VeryHigh') %in% levels(swd$priority)))
+nrow(swd)
+summary(swd[, vars])
+```
+
+## 1. Categorical predictors and reference levels
+
+```{r}
+levels(swd$priority)
+class(swd$priority)
+swd$priority <- relevel(swd$priority, ref = 'High')
+lm.fit <- lm(dev.days ~ priority + num.modifs + num.modules + team.size, data = swd)
+summary(lm.fit)
+
+swd.low <- swd
+swd.low$priority <- relevel(swd.low$priority, ref = 'Low')
+lm.fit.rlv <- lm(dev.days ~ priority + num.modifs + num.modules + team.size, data = swd.low)
+summary(lm.fit.rlv)
+```
+
+**Interpretation.** In the original model, the `priorityLow` coefficient is approximately +20.64 days relative to High-priority work, holding the other included predictors constant (reported p-value approximately 0.00213). When Low becomes the reference category, the coefficients describe comparisons *against Low*. Changing the reference changes coefficient interpretation, not the underlying fitted model or predictions.
+
+## 2. Distribution checks and model diagnostics
+
+```{r}
+hist(swd$dev.days, main = 'Development Time Distribution', xlab = 'Development days')
+qqnorm(swd$dev.days, main = 'Development Time: Q-Q Plot')
+qqline(swd$dev.days)
+plot(lm.fit, which = 1)  # Residuals vs fitted
+plot(lm.fit, which = 2)  # Normal Q-Q of residuals
+```
+
+**Interpretation.** Development time is right-skewed, and the raw outcome and model residuals can exhibit departures from normality. The *residuals-versus-fitted* plot is used to inspect nonlinearity and changes in residual spread; the *residual Q-Q* plot assesses residual distribution. Skewed predictors themselves do not violate an OLS assumption.
+
+## 3. Log-linear model
+
+```{r}
+lm.fit.log <- lm(log(dev.days) ~ priority + num.modifs + num.modules + team.size, data = swd)
+summary(lm.fit.log)
+plot(lm.fit.log, which = 1)
+plot(lm.fit.log, which = 2)
+```
+
+**Interpretation.** Logging the response can make strongly skewed outcomes and residual patterns more manageable. Reported adjusted R-squared is about 0.3177 for the log-linear model compared with about 0.0784 for the original-scale OLS model. **These adjusted R-squared values describe different response scales and are not a valid head-to-head measure of predictive superiority.** Inspect residual diagnostics and compare out-of-sample errors on a common development-days scale before choosing a forecasting model.
+
+## 4. Predictor transforms and log-log model
+
+```{r}
+# Compare raw and logged predictor distributions.
+old.par <- par(mfrow = c(3, 2))
+for (col in c('num.modifs', 'num.modules', 'team.size')) {
+  qqnorm(swd[[col]], main = paste(col, 'Q-Q')); qqline(swd[[col]])
+  qqnorm(log(swd[[col]]), main = paste('log(', col, ') Q-Q', sep = ''))
+  qqline(log(swd[[col]]))
+}
+par(old.par)
+
+lm.fit.loglog <- lm(log(dev.days) ~ priority + log(num.modifs) +
+                      log(num.modules) + log(team.size), data = swd)
+summary(lm.fit.loglog)
+plot(lm.fit.loglog, which = 1)
+plot(lm.fit.loglog, which = 2)
+```
+
+**Interpretation.** The log-log formulation models proportional relationships for numeric predictors while keeping priority categorical. Its reported adjusted R-squared is approximately 0.3409 on the logged-response scale, slightly higher than the log-linear model's 0.3177. The reported `log(num.modules)` coefficient is not significant at the 5% level (p approximately 0.21); this is a reminder that transformations can change the apparent strength of individual predictors.
+
+## 5. Standardized regression coefficients
+
+```{r}
+if (requireNamespace('lm.beta', quietly = TRUE)) {
+  lm.fit.std <- lm.beta::lm.beta(lm.fit)
+  summary(lm.fit.std)
+} else {
+  cat('Optional: install.packages("lm.beta") to display standardized coefficients.\n')
+}
+```
+
+**Interpretation.** In the original OLS model, each additional affected module is associated with approximately 3.13 additional development days, and each additional team member with approximately 12.42 days, controlling for the other included predictors. Their reported standardized coefficients are approximately 0.170 and 0.134 respectively. Neither association demonstrates that adding a developer or module causes additional delay.
+
+## Business implications and limitations
+
+- Priority level, scope, and development team size are useful candidate signals for resource-planning analysis.
+- The data are observational; effects may reflect task complexity, allocation policies, or other omitted factors.
+- The model results above are in-sample summaries, not validated forecasting accuracy.
+- Next steps: train/test or cross-validation on the same observations; assess error in *development days*; use a carefully chosen back-transformation for models predicting logged time; inspect outliers and influential cases.
+- Publish the CSV only after verifying that the course's license and any company confidentiality conditions allow redistribution.
